@@ -1,0 +1,81 @@
+---
+title: Make every pipeline task safe to run twice
+description: Retries are only useful when running a task again leaves the same result. Three write patterns that get you there, with SQL.
+category: Data Engineering
+date: 2026-12-25
+featured: true
+---
+
+A scheduled load fails halfway through. The scheduler retries it, the second run succeeds, and the dashboard now counts part of the day twice. Nothing crashed the second time, so nobody looks.
+
+The retry did its job. The task was never safe to repeat. A task is **idempotent** when running it twice leaves the same result as running it once, and that property has to come from how the task writes.
+
+## Why appending goes wrong
+
+This is the usual first version:
+
+```sql
+INSERT INTO daily_sales
+SELECT sale_date, store_id, SUM(amount)
+FROM raw_sales
+WHERE sale_date = '2026-12-24'
+GROUP BY sale_date, store_id;
+```
+
+Run it twice and every store has two rows for the same day. The query has no memory of the first attempt.
+
+## Pattern 1: replace the partition
+
+Give each run one slice of the output, usually a date, and let it replace that slice inside a transaction.
+
+```sql
+BEGIN;
+
+DELETE FROM daily_sales
+WHERE sale_date = '2026-12-24';
+
+INSERT INTO daily_sales
+SELECT sale_date, store_id, SUM(amount)
+FROM raw_sales
+WHERE sale_date = '2026-12-24'
+GROUP BY sale_date, store_id;
+
+COMMIT;
+```
+
+The transaction matters. Without it, a failure between the two statements leaves the day empty, and readers can see the gap.
+
+This pattern fits aggregates and anything else that can be rebuilt from its source. It also makes backfills simple: run the same task with an older date.
+
+## Pattern 2: merge on a key
+
+When rows change after they arrive, replacing a whole partition can be wasteful. Merge on a business key instead.
+
+```sql
+MERGE INTO customers AS t
+USING staged_customers AS s
+  ON t.customer_id = s.customer_id
+WHEN MATCHED AND s.updated_at > t.updated_at THEN
+  UPDATE SET email = s.email, updated_at = s.updated_at
+WHEN NOT MATCHED THEN
+  INSERT (customer_id, email, updated_at)
+  VALUES (s.customer_id, s.email, s.updated_at);
+```
+
+The `updated_at` comparison protects you from replaying an old file over newer data. The source must hold one row per key, so remove duplicates in the staging step first.
+
+## Pattern 3: write aside, then swap
+
+For full refreshes, build a new table and exchange it with the old one. Readers see the previous version until the new one is complete, and a failed build changes nothing they can see.
+
+## Watch for hidden inputs
+
+A safe write is only half of it. The task also has to compute the same thing each time, and these quietly break that:
+
+- `CURRENT_DATE` or `now()` inside the query. Pass the date in as a parameter from the scheduler.
+- Random or generated identifiers. Derive them from the row, for example with a hash of its key.
+- Reading "the latest file" from a folder. Name the file the run is responsible for.
+
+## A quick test
+
+Pick a task and run it twice for the same date in a test environment. Compare row counts and a checksum of the output. If they differ, a retry will hurt you one day, probably at 3 a.m.

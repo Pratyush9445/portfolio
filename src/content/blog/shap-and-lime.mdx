@@ -1,0 +1,53 @@
+---
+title: SHAP and LIME answer slightly different questions
+description: Two popular ways to explain a single prediction, what each one measures, and what to do when they disagree.
+category: AI/ML
+date: 2026-12-25
+---
+
+A classifier flags a case. The person reviewing it asks why. SHAP and LIME both answer with a list of features and weights, and the two lists often differ. That is expected, because they measure different things.
+
+## LIME fits a simple model nearby
+
+LIME takes one input, makes many slightly changed copies of it, and asks the model to score them. It then fits a small linear model to those scores, giving more weight to the copies closest to the original. The coefficients of that small model are the explanation.
+
+So LIME answers: **around this input, which features move the prediction?**
+
+It works with any model you can call. The cost is stability. The copies are sampled at random, and the definition of "nearby" is a setting, so two runs can give different weights.
+
+## SHAP divides up the prediction
+
+SHAP starts from an average prediction over a background dataset. It then distributes the difference between that average and this prediction across the features, using Shapley values from game theory. The parts add up exactly:
+
+```text
+prediction = base value + contribution of each feature
+```
+
+So SHAP answers: **how did each feature move this prediction away from the average?**
+
+For tree models such as XGBoost, `TreeExplainer` computes these values efficiently:
+
+```python
+import shap
+
+explainer = shap.TreeExplainer(model)
+values = explainer(X_test)
+
+shap.plots.waterfall(values[0])
+```
+
+One detail catches people out. For an XGBoost classifier the default output is in log-odds, so the contributions add up to a log-odds score and not to a probability.
+
+## When they disagree
+
+| Check | Why it matters |
+| --- | --- |
+| Run LIME again with another seed | If the ranking changes, the explanation is unstable |
+| Look for correlated features | Credit can move between two features that carry the same signal |
+| Compare the base value | SHAP is relative to the background data, so a different background gives a different answer |
+
+If both methods agree on the top features, you have a reasonable story to tell a reviewer. If they do not, say so. Hiding the disagreement gives the reviewer more confidence than the model has earned.
+
+## What neither one tells you
+
+Both explain the model, not the world. If a model learned that a certain camera angle predicts a label, SHAP and LIME will faithfully report that the camera angle matters. That is useful, because it is how you find out. It does not mean the angle causes anything.

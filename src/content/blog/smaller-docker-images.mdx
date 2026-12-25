@@ -1,0 +1,76 @@
+---
+title: Smaller Docker images start with layer order
+description: How image layers and the build cache work, and how two changes to a Dockerfile make builds faster and images smaller.
+category: DevOps
+date: 2026-12-25
+---
+
+A container image is a stack of read-only layers. Instructions that change the filesystem, such as `RUN` and `COPY`, each add one. Two facts follow from that, and they explain most Dockerfile advice.
+
+First, a layer never shrinks an earlier one. Deleting a file in a later instruction hides it, but its bytes still ship. Second, when a layer changes, every layer after it is rebuilt.
+
+## Put what changes least at the top
+
+This Dockerfile reinstalls every dependency whenever any source file changes:
+
+```dockerfile
+FROM python:3.13-slim
+WORKDIR /app
+COPY . .
+RUN pip install --no-cache-dir -r requirements.txt
+CMD ["python", "main.py"]
+```
+
+`COPY . .` changes on nearly every commit, so the install below it is never cached. Copy the dependency list on its own first:
+
+```dockerfile
+FROM python:3.13-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY . .
+CMD ["python", "main.py"]
+```
+
+The install layer is now reused until `requirements.txt` itself changes.
+
+## Leave the build tools behind
+
+Compilers and headers are needed to build an application, not to run it. A multi-stage build uses one image for the work and copies only the result into another.
+
+```dockerfile
+FROM node:24-slim AS build
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+
+FROM nginx:alpine
+COPY --from=build /app/dist /usr/share/nginx/html
+```
+
+The final image has no `node_modules`, no source and no npm. It is smaller to pull, and it gives a vulnerability scanner far less to report.
+
+## Clean up in the same instruction
+
+Because layers never shrink earlier ones, cleanup has to happen before the layer is saved:
+
+```dockerfile
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends curl \
+  && rm -rf /var/lib/apt/lists/*
+```
+
+Moving that `rm` to its own `RUN` line would save nothing.
+
+## Check the result
+
+Two commands show where the size is:
+
+```bash
+docker image ls my-app
+docker history my-app
+```
+
+`docker history` lists each layer with its size. Start with the largest one. Add a `.dockerignore` too, so `.git`, local environments and secrets never reach the build in the first place.
