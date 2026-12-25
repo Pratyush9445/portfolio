@@ -1,0 +1,57 @@
+---
+title: Cache-aside, and the two ways it goes stale
+description: The most common caching pattern in backend services, why writes should delete keys, and how to stop a popular key from causing a stampede.
+category: System Design
+date: 2026-12-25
+---
+
+Cache-aside is the pattern most services use without naming it. The application checks the cache, reads the database on a miss, and stores the result for next time.
+
+```python
+def get_product(product_id: int) -> dict:
+    key = f"product:{product_id}"
+    cached = redis.get(key)
+    if cached:
+        return json.loads(cached)
+
+    product = db.fetch_product(product_id)
+    redis.set(key, json.dumps(product), ex=300)
+    return product
+```
+
+Only requested data is cached, and if Redis is empty the service still works, just more slowly. The hard part is what happens when the data changes.
+
+## Delete the key, do not update it
+
+After a write, it is tempting to store the new value in the cache. With two writers, that can go wrong:
+
+1. Writer A updates the database to 10.
+2. Writer B updates the database to 12.
+3. Writer B sets the cache to 12.
+4. Writer A, a little late, sets the cache to 10.
+
+The database says 12 and the cache says 10 until the key expires. Deleting the key avoids the ordering problem, because the next reader loads whatever the database holds.
+
+```python
+def update_price(product_id: int, price: int) -> None:
+    db.update_price(product_id, price)
+    redis.delete(f"product:{product_id}")
+```
+
+Write to the database first, then delete. In the other order, a reader can slip in between and put the old value back.
+
+## Keep an expiry anyway
+
+A small race remains. A reader can miss, load the old value, pause while a writer updates and deletes, and then store the old value. It is rare, and the `ex=300` above limits the damage to five minutes. The delete can fail too, and the expiry covers that case as well.
+
+## Stop the stampede
+
+When a popular key expires, every request misses at once and they all hit the database together. Three fixes, from simple to thorough:
+
+- **Add jitter to the expiry,** so keys written together do not expire together.
+- **Let one request rebuild.** Take a short lock with `SET key value NX EX 10`. Whoever gets it loads the value, and the others wait briefly or serve the old one.
+- **Refresh early.** Rebuild in the background shortly before the key expires.
+
+## When not to cache
+
+If the query is fast, or each key is read once, a cache adds a failure mode and saves nothing. Measure the hit rate after you add one. If it is low, take the cache out.

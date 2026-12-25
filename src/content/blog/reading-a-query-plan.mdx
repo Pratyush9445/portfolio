@@ -1,0 +1,51 @@
+---
+title: Read the query plan before you add an index
+description: A short guide to EXPLAIN ANALYZE in PostgreSQL, what to look for first, and why an index is sometimes ignored.
+category: Software Engineering
+date: 2026-12-25
+---
+
+A query is slow, so someone adds an index. Sometimes that helps. Often nothing changes, and now every write maintains one more index. The query plan tells you which case you are in before you commit to anything.
+
+## Ask for the plan
+
+```sql
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT id, total
+FROM orders
+WHERE customer_id = 4211
+ORDER BY created_at DESC
+LIMIT 20;
+```
+
+`EXPLAIN` alone shows the plan PostgreSQL expects to use. `ANALYZE` runs the query and adds what happened, so be careful with statements that write data: wrap them in a transaction and roll back.
+
+## What to look at first
+
+Read the plan from the most indented line outward, because inner nodes run first. Then check three things.
+
+1. **Estimated against actual rows.** Each node shows both. If the planner expected 10 rows and got 100,000, it chose its strategy on bad information. Run `ANALYZE orders;` to refresh the statistics and look again.
+2. **Rows removed by filter.** A large number means the database read many rows only to throw them away. That is where an index can help.
+3. **Loops.** Times are per loop. A node that takes 0.2 ms and runs 50,000 times costs ten seconds.
+
+## Match the index to the query
+
+The query above filters on one column and sorts on another. An index that covers both, in that order, lets PostgreSQL walk straight to the newest 20 rows for that customer:
+
+```sql
+CREATE INDEX CONCURRENTLY orders_customer_created_idx
+  ON orders (customer_id, created_at DESC);
+```
+
+An index on `created_at` alone would not find the customer. An index on `customer_id` alone would find the rows and still have to sort them.
+
+## Why an index gets ignored
+
+- **The query needs most of the table.** Reading everything in order is cheaper than jumping around in it, so a sequential scan is the right choice.
+- **The column is wrapped in a function.** `WHERE lower(email) = 'a@b.com'` cannot use a plain index on `email`. Create the index on `lower(email)`.
+- **The types do not match.** An implicit cast on the column has the same effect as a function.
+- **The table is small.** If it fits in a few pages, there is nothing to save.
+
+## Then measure again
+
+Run the same `EXPLAIN` after the change and compare. If the plan does not use your new index, drop it. An unused index still slows down every insert.

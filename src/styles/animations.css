@@ -1,0 +1,69 @@
+/* Reveals only apply once JavaScript is running, so content is visible without it. */
+.js [data-reveal] {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0);
+  transition: opacity 700ms cubic-bezier(0.16, 1, 0.3, 1), transform 700ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition-delay: calc(var(--i, 0) * 60ms);
+}
+.js [data-reveal].is-in { opacity: 1; transform: none; }
+.js [data-reveal].is-done { transition: none; }
+
+/* A cell sits on the shared rules, so its content moves and the cell itself stays put. */
+.js .cell[data-reveal] { opacity: 1; transform: none; transition: none; }
+.js .cell[data-reveal] > * { opacity: 0; transition: opacity 700ms cubic-bezier(0.16, 1, 0.3, 1); transition-delay: calc(var(--i, 0) * 80ms); }
+.js .cell[data-reveal].is-in > * { opacity: 1; }
+
+/* Rules draw outward from the centre. */
+.js .rule[data-draw] { transform: scaleX(0); transition: transform 1100ms cubic-bezier(0.16, 1, 0.3, 1); }
+.js .rule[data-draw].is-in { transform: none; }
+
+.marquee { display: flex; overflow: hidden; mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent); }
+.marquee-track { display: flex; flex: none; min-width: 100%; animation: marquee 48s linear infinite; }
+.marquee:hover .marquee-track, .marquee.is-paused .marquee-track { animation-play-state: paused; }
+@keyframes marquee { to { transform: translate3d(-100%, 0, 0); } }
+
+/* Packet travelling along an architecture edge. */
+.flow { stroke-dasharray: 6 94; stroke-dashoffset: 100; animation: flow 2.6s linear infinite; animation-delay: calc(var(--i, 0) * -0.45s); }
+@keyframes flow { to { stroke-dashoffset: 0; } }
+
+.caret { display: inline-block; width: 0.55em; height: 1.05em; vertical-align: -0.18em; background: currentColor; animation: blink 1.1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+
+/* Hero grid cells that light up and fade. */
+.pulse-cell { position: absolute; width: 43px; height: 43px; background: var(--raised); opacity: 0; animation: cell 7s ease-in-out infinite; }
+@keyframes cell { 0%, 70%, 100% { opacity: 0; } 20%, 35% { opacity: 1; } }
+
+/* Preloader: the monogram draws itself, then the panel lifts. */
+.loader { position: fixed; inset: 0; z-index: 100; display: none; place-items: center; background: var(--color-background-body); }
+.js.is-loading .loader { display: grid; animation: loader-out 520ms cubic-bezier(0.76, 0, 0.24, 1) 1000ms forwards; }
+.loader svg { width: 88px; height: 88px; }
+.loader path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw 820ms cubic-bezier(0.65, 0, 0.35, 1) forwards; }
+.loader path:nth-of-type(2) { animation-delay: 120ms; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes loader-out { to { transform: translate3d(0, -100%, 0); visibility: hidden; } }
+
+.monogram path { stroke-dasharray: 1; stroke-dashoffset: 0; }
+.monogram:hover path { animation: redraw 900ms cubic-bezier(0.65, 0, 0.35, 1); }
+.monogram:hover path:nth-of-type(2) { animation-delay: 90ms; }
+@keyframes redraw { 0% { stroke-dashoffset: 1; } 100% { stroke-dashoffset: 0; } }
+
+/* Theme change: the new theme opens from the switch. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-new(root) { animation: theme-open 620ms cubic-bezier(0.76, 0, 0.24, 1); }
+@keyframes theme-open {
+  from { clip-path: circle(0 at var(--tx, 100%) var(--ty, 0)); }
+  to { clip-path: circle(150vmax at var(--tx, 100%) var(--ty, 0)); }
+}
+
+.skill-chip svg { transition: transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+.skill-chip:hover svg { transform: translateY(-2px) rotate(-6deg) scale(1.12); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; transition-delay: 0ms !important; }
+  .js [data-reveal], .js .cell[data-reveal] > *, .js .rule[data-draw] { opacity: 1; transform: none; }
+  .js.is-loading .loader { display: none; }
+  .marquee-track { animation: none; }
+  .marquee-track { flex-wrap: wrap; justify-content: center; row-gap: 1rem; }
+  .marquee-track + .marquee-track { display: none; }
+  .flow { stroke-dasharray: none; animation: none; opacity: 0; }
+}

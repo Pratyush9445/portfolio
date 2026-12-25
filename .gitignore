@@ -1,0 +1,12 @@
+node_modules
+dist
+dist-ssr
+preview
+.env
+.env.local
+*.log
+.vercel
+
+# Companion files, kept out of the site and the repository
+github-profile
+linkedin-kit
